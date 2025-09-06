@@ -1,7 +1,12 @@
 const std = @import("std");
-
-const rl = @cImport({
-    @cInclude("raylib.h");
+const rl = @import("rl");
+const c = @cImport({
+    @cInclude("X11/Xlib.h");
+    @cInclude("X11/Xatom.h");
+    @cInclude("X11/Xutil.h");
+    @cInclude("external/glfw/include/GLFW/glfw3.h");
+    @cDefine("GLFW_EXPOSE_NATIVE_X11", "");
+    @cInclude("external/glfw/include/GLFW/glfw3native.h");
 });
 
 const screen_width = 500;
@@ -11,22 +16,22 @@ const sec_per_min = 60;
 const min_per_hour = 60;
 
 pub fn main() !void {
-    rl.SetTraceLogLevel(rl.LOG_ERROR);
+    rl.SetTraceLogLevel(.@"error");
 
     rl.InitWindow(screen_width, screen_height, "study???");
     defer rl.CloseWindow();
 
-    rl.SetExitKey(rl.KEY_NULL);
+    rl.SetExitKey(.null);
 
     rl.SetTargetFPS(300);
 
     rl.InitAudioDevice();
     defer rl.CloseAudioDevice();
 
-    const switch_sfx = rl.LoadSound("switch.mp3");
+    const switch_sfx = rl.LoadSound("study_timer_assets/switch.mp3");
     defer rl.UnloadSound(switch_sfx);
 
-    const done_sfx = rl.LoadSound("done.mp3");
+    const done_sfx = rl.LoadSound("study_timer_assets/done.mp3");
     defer rl.UnloadSound(done_sfx);
 
     var state: enum {
@@ -40,7 +45,8 @@ pub fn main() !void {
     } = .ask_start_interval;
     var task: enum { work, fun } = .work;
 
-    var text_buf: std.BoundedArray(u8, 16) = .{};
+    var text_buf: [16]u8 = undefined;
+    var text: std.ArrayList(u8) = .initBuffer(&text_buf);
 
     var interval_sec: f32 = 0;
     var total_time_sec: f32 = 0;
@@ -55,7 +61,7 @@ pub fn main() !void {
     while (!rl.WindowShouldClose()) {
         const dt = rl.GetFrameTime();
 
-        if (rl.IsKeyReleased(rl.KEY_H)) {
+        if (rl.IsKeyReleased(.h)) {
             show_help = !show_help;
             if (show_help) {
                 rl.SetWindowSize(screen_width, 300);
@@ -68,7 +74,7 @@ pub fn main() !void {
             rl.BeginDrawing();
             defer rl.EndDrawing();
 
-            rl.ClearBackground(rl.BLACK);
+            rl.ClearBackground(.black);
 
             drawText(
                 \\erm... hi :3c
@@ -79,35 +85,35 @@ pub fn main() !void {
                 \\ B -> take a break!
                 \\ S -> skip current task
                 \\ ENTER -> swap on swap screen
-            , 5, 5, 30, rl.WHITE);
+            , 5, 5, 30, .white);
 
             continue;
         }
 
-        if (rl.IsKeyPressed(rl.KEY_P)) paused = !paused;
+        if (rl.IsKeyPressed(.p)) paused = !paused;
 
         switch (state) {
             .ask_start_interval => {
-                printIntoTextBuf(&text_buf);
-                if (checkForSubmit(&text_buf)) |num| {
+                inputFloat(&text);
+                if (checkForSubmit(text)) |num| {
                     interval_sec = num * sec_per_min;
-                    text_buf.len = 0;
+                    text.clearRetainingCapacity();
                     state = .ask_total_time;
                 }
 
                 rl.BeginDrawing();
                 defer rl.EndDrawing();
 
-                rl.ClearBackground(rl.BLACK);
+                rl.ClearBackground(.black);
 
-                drawText("Start Interval (Mins): ", 5, 5, 30, rl.WHITE);
-                drawTextBuf(&text_buf, 5 + rl.MeasureText("Start Interval (Mins): ", 30));
+                drawText("Start Interval (Mins): ", 5, 5, 30, .white);
+                drawTextBuf(text, 5 + rl.MeasureText("Start Interval (Mins): ", 30));
             },
             .ask_total_time => {
-                printIntoTextBuf(&text_buf);
-                if (checkForSubmit(&text_buf)) |num| {
+                inputFloat(&text);
+                if (checkForSubmit(text)) |num| {
                     total_time_sec = num * sec_per_min * min_per_hour;
-                    text_buf.len = 0;
+                    text.clearRetainingCapacity();
                     state = .running;
 
                     remaining_sec = interval_sec;
@@ -116,10 +122,10 @@ pub fn main() !void {
                 rl.BeginDrawing();
                 defer rl.EndDrawing();
 
-                rl.ClearBackground(rl.BLACK);
+                rl.ClearBackground(.black);
 
-                drawText("Total Study Time (Hours): ", 5, 5, 30, rl.WHITE);
-                drawTextBuf(&text_buf, 5 + rl.MeasureText("Total Study Time (Hours): ", 30));
+                drawText("Total Study Time (Hours): ", 5, 5, 30, .white);
+                drawTextBuf(text, 5 + rl.MeasureText("Total Study Time (Hours): ", 30));
             },
             .running => {
                 if (!paused) {
@@ -127,7 +133,7 @@ pub fn main() !void {
                     total_sec += dt;
                 }
 
-                if (rl.IsKeyPressed(rl.KEY_S)) {
+                if (rl.IsKeyPressed(.s)) {
                     state = .requesting_skip;
                     continue;
                 } else if (total_sec >= total_time_sec) {
@@ -137,7 +143,7 @@ pub fn main() !void {
                     continue;
                 } else if (remaining_sec <= 0) {
                     startSwap(&state, &task, &remaining_sec, &interval_sec, switch_sfx);
-                } else if (task == .work and rl.IsKeyPressed(rl.KEY_B)) {
+                } else if (task == .work and rl.IsKeyPressed(.b)) {
                     state = .taking_break;
                     break_sec = 5 * sec_per_min;
                     rl.SetWindowTitle("take a break!!!");
@@ -153,25 +159,25 @@ pub fn main() !void {
                 rl.BeginDrawing();
                 defer rl.EndDrawing();
 
-                rl.ClearBackground(rl.BLACK);
+                rl.ClearBackground(.black);
 
-                drawText(str, 5, 5, 30, rl.ColorAlpha(rl.WHITE, if (paused) 0.3 else 1));
+                drawText(str, 5, 5, 30, rl.ColorAlpha(.white, if (paused) 0.3 else 1));
 
-                rl.DrawRectangle(0, 35, @intFromFloat((remaining_sec / interval_sec) * screen_width), 5, rl.WHITE);
-                rl.DrawRectangle(0, 40, @intFromFloat((total_sec / total_time_sec) * screen_width), 5, rl.GREEN);
+                rl.DrawRectangle(0, 35, @intFromFloat((remaining_sec / interval_sec) * screen_width), 5, .white);
+                rl.DrawRectangle(0, 40, @intFromFloat((total_sec / total_time_sec) * screen_width), 5, .green);
             },
             .requesting_skip => {
-                if (rl.IsKeyPressed(rl.KEY_Y)) {
+                if (rl.IsKeyPressed(.y)) {
                     startSwap(&state, &task, &remaining_sec, &interval_sec, switch_sfx);
-                } else if (rl.IsKeyPressed(rl.KEY_N)) {
+                } else if (rl.IsKeyPressed(.n)) {
                     state = .running;
                 }
 
                 rl.BeginDrawing();
                 defer rl.EndDrawing();
 
-                rl.ClearBackground(rl.BLACK);
-                rl.DrawText("r u sure u wanna skip? (y/n)", 5, 5, 30, rl.WHITE);
+                rl.ClearBackground(.black);
+                rl.DrawText("r u sure u wanna skip? (y/n)", 5, 5, 30, .white);
             },
             .taking_break => {
                 break_sec -= dt;
@@ -191,16 +197,16 @@ pub fn main() !void {
                 rl.BeginDrawing();
                 defer rl.EndDrawing();
 
-                rl.ClearBackground(rl.BLACK);
+                rl.ClearBackground(.black);
 
-                drawText(str, 5, 5, 30, rl.WHITE);
+                drawText(str, 5, 5, 30, .white);
 
-                rl.DrawRectangle(0, 35, @intFromFloat((break_sec / (5 * sec_per_min)) * screen_width), 5, rl.WHITE);
+                rl.DrawRectangle(0, 35, @intFromFloat((break_sec / (5 * sec_per_min)) * screen_width), 5, .white);
             },
             .requesting_switch => {
                 var buf: [32]u8 = undefined;
 
-                if (rl.IsKeyPressed(rl.KEY_ENTER)) {
+                if (rl.IsKeyPressed(.enter)) {
                     state = .running;
                     rl.StopSound(switch_sfx);
 
@@ -213,9 +219,13 @@ pub fn main() !void {
                 rl.BeginDrawing();
                 defer rl.EndDrawing();
 
-                rl.ClearBackground(rl.BLACK);
+                rl.ClearBackground(.black);
 
-                drawText(str, 5, 5, 30, rl.WHITE);
+                if (@mod(@floor(rl.GetTime()), 2) == 0) {
+                    rl.DrawRectangleLinesEx(.init(0, 0, rl.GetScreenWidthF(), rl.GetScreenHeightF()), 5, .red);
+                }
+
+                drawText(str, 5, 5, 30, .white);
             },
             .@"yipeee!!! :D" => {
                 remaining_sec += dt;
@@ -226,12 +236,26 @@ pub fn main() !void {
                 rl.BeginDrawing();
                 defer rl.EndDrawing();
 
-                rl.ClearBackground(rl.BLACK);
+                rl.ClearBackground(.black);
 
-                drawText("YIPEEE :D!!!", 5, 5, 30, rl.WHITE);
+                drawText("YIPEEE :D!!!", 5, 5, 30, .white);
             },
         }
     }
+}
+
+fn demandAttention(handle: *anyopaque) void {
+    const display = c.glfwGetX11Display() orelse {
+        std.log.warn("TODO: Can't set attention, only works on X11. sorry :P", .{});
+        return;
+    };
+    const window = c.glfwGetX11Window(@ptrCast(handle));
+
+    const wmHints = c.XAllocWMHints();
+    wmHints.*.flags = c.XUrgencyHint;
+    _ = c.XSetWMHints(display, window, wmHints);
+    _ = c.XFree(wmHints);
+    _ = c.XFlush(display);
 }
 
 fn startSwap(state_ptr: anytype, task_ptr: anytype, remaining_sec_ptr: anytype, interval_sec_ptr: anytype, switch_sfx: anytype) void {
@@ -243,6 +267,7 @@ fn startSwap(state_ptr: anytype, task_ptr: anytype, remaining_sec_ptr: anytype, 
     interval_sec_ptr.* = newInterval(task_ptr.*, interval_sec_ptr.*);
     remaining_sec_ptr.* = interval_sec_ptr.*;
     rl.PlaySound(switch_sfx);
+    demandAttention(rl.GetWindowHandle().?);
 }
 
 fn newInterval(task: anytype, interval_sec: anytype) f32 {
@@ -255,28 +280,28 @@ fn newInterval(task: anytype, interval_sec: anytype) f32 {
     };
 }
 
-fn printIntoTextBuf(text_buf: anytype) void {
+fn inputFloat(text_buf: *std.ArrayList(u8)) void {
     const char = rl.GetCharPressed();
     switch (char) {
-        '0'...'9' => text_buf.append(@intCast(char)) catch {},
+        '.', '0'...'9' => text_buf.appendBounded(@intCast(char)) catch {},
         else => {},
     }
-    if (rl.IsKeyPressed(rl.KEY_BACKSPACE)) {
-        _ = text_buf.popOrNull();
+    if (rl.IsKeyPressed(.backspace)) {
+        _ = text_buf.pop();
     }
 }
 
-fn checkForSubmit(text_buf: anytype) ?f32 {
-    if (rl.IsKeyPressed(rl.KEY_ENTER)) {
-        return std.fmt.parseFloat(f32, std.mem.trim(u8, text_buf.constSlice(), " \t")) catch {
+fn checkForSubmit(text_buf: std.ArrayList(u8)) ?f32 {
+    if (rl.IsKeyPressed(.enter)) {
+        return std.fmt.parseFloat(f32, std.mem.trim(u8, text_buf.items, " \t")) catch {
             return null;
         };
     }
     return null;
 }
 
-fn drawTextBuf(text_buf: anytype, x: c_int) void {
-    drawText(text_buf.constSlice(), x, 5, 30, rl.WHITE);
+fn drawTextBuf(text_buf: std.ArrayList(u8), x: c_int) void {
+    drawText(text_buf.items, x, 5, 30, .white);
 }
 
 pub fn drawText(text: []const u8, posX: c_int, posY: c_int, font_size: c_int, color: rl.Color) void {
@@ -312,7 +337,7 @@ pub fn drawTextEx(_font: rl.Font, text: []const u8, position: rl.Vector2, _fontS
     while (i < text.len) {
         // Get next codepoint from byte string and glyph index in font
         var codepointByteCount: c_int = 0;
-        const codepoint = rl.GetCodepointNext(&text[i], &codepointByteCount);
+        const codepoint = rl.GetCodepointNext(text[i..].ptr, &codepointByteCount);
         const index: usize = @intCast(rl.GetGlyphIndex(font, codepoint));
 
         if (codepoint == '\n') {
